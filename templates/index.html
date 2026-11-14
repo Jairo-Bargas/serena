@@ -2,7 +2,7 @@
 
 {% block head %}
 <link rel="preload" as="image" href="{{ url_for('static', filename='img/sheila-espacio.webp') }}">
-<link href="https://assets.calendly.com/assets/external/widget.css" rel="stylesheet">
+<link href="https://assets.calendly.com/assets/external/widget.css" rel="stylesheet" media="print" onload="this.media='all'">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",

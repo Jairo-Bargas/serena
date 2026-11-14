@@ -15,7 +15,7 @@
   "name": "Serena Nails",
   "short_name": "Serena",
   "description": "Manicura y pedicura spa en Paysandú",
-  "start_url": {{ (request.referrer if request.referrer and '/tarjeta/' in request.referrer else '/') | tojson }},
+  "start_url": {{ start_url | tojson }},
   "scope": "/",
   "display": "standalone",
   "background_color": "#F5F1EA",

@@ -1,5 +1,6 @@
 /* Serena Nails · interacciones y animaciones */
 (() => {
+  window.serenaReady = true;
   const root = document.documentElement;
   const $ = (s, c = document) => c.querySelector(s);
   const $$ = (s, c = document) => [...c.querySelectorAll(s)];

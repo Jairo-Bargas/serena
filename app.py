@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlparse
 
 from datetime import timedelta
 
@@ -17,7 +18,11 @@ import content
 BASE_DIR = Path(__file__).resolve().parent
 
 app = Flask(__name__)
+if os.environ.get("RENDER") and not os.environ.get("SECRET_KEY"):
+    # sin SECRET_KEY cualquiera podría fabricar una sesión de admin: mejor no arrancar
+    raise RuntimeError("Falta la variable SECRET_KEY en Render")
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or "dev-solo-local-cambiar"
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # nadie necesita mandar más que esto
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RENDER"))
@@ -372,6 +377,22 @@ def csrf_token():
     return session["csrf"]
 
 
+@app.after_request
+def security_headers(resp):
+    h = resp.headers
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "same-origin")  # el link de una tarjeta nunca sale a otras webs
+    h.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+    h.setdefault("Content-Security-Policy",
+                 "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
+    if os.environ.get("RENDER"):
+        h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.path.startswith("/admin") or (request.path.startswith("/tarjeta/") and is_admin()):
+        h["Cache-Control"] = "no-store"  # datos de clientas: que no queden guardados en el celular
+    return resp
+
+
 @app.before_request
 def check_csrf():
     if request.method == "POST":
@@ -479,24 +500,38 @@ self.addEventListener('notificationclick', (e) => {
     return resp
 
 
+# servicios de avisos de Google/Android, Apple, Firefox y Windows: el servidor solo les escribe a ellos
+PUSH_HOSTS = (".googleapis.com", ".push.apple.com", ".mozilla.com", ".notify.windows.com")
+MAX_PUSH_PER_CLIENT = 5
+
+
 @app.route("/tarjeta/<token>/avisos", methods=["POST"])
 def tarjeta_avisos(token):
     client = Client.query.filter_by(token=token).first_or_404()
     data = request.get_json(silent=True) or {}
     endpoint = (data.get("endpoint") or "")[:600]
     keys = data.get("keys") or {}
-    if not endpoint.startswith("https://") or not keys.get("p256dh") or not keys.get("auth"):
+    host = urlparse(endpoint).hostname or ""
+    if (not endpoint.startswith("https://") or not host.endswith(PUSH_HOSTS)
+            or not keys.get("p256dh") or not keys.get("auth")):
         return jsonify(error="Suscripción inválida"), 400
     sub = PushSub.query.filter_by(endpoint=endpoint).first() or PushSub(endpoint=endpoint)
     sub.client_id, sub.p256dh, sub.auth = client.id, keys["p256dh"][:200], keys["auth"][:100]
     db.session.add(sub)
+    db.session.flush()
+    extra = (PushSub.query.filter_by(client_id=client.id)
+             .order_by(PushSub.created_at.desc(), PushSub.id.desc()).offset(MAX_PUSH_PER_CLIENT).all())
+    for old in extra:
+        db.session.delete(old)
     db.session.commit()
     return jsonify(ok=True)
 
 
 @app.route("/manifest.webmanifest")
 def manifest():
-    resp = app.response_class(render_template("manifest.json"), mimetype="application/manifest+json")
+    ref = urlparse(request.referrer or "")
+    start = ref.path if ref.netloc == request.host and re.fullmatch(r"/tarjeta/[\w-]+", ref.path) else "/"
+    resp = app.response_class(render_template("manifest.json", start_url=start), mimetype="application/manifest+json")
     return resp
 
 
@@ -514,16 +549,37 @@ def robots():
 
 # ---------------------------------------------------------------- admin
 
+LOGIN_MAX_FAILS = 5
+LOGIN_LOCK = 15 * 60
+_login_fails = {}  # ip -> (intentos fallidos, momento del primero)
+
+
+def client_ip():
+    # Render agrega la IP real al final de X-Forwarded-For (lo de adelante lo puede inventar cualquiera)
+    fwd = request.headers.get("X-Forwarded-For", "")
+    return fwd.split(",")[-1].strip() if fwd else (request.remote_addr or "?")
+
+
 @app.route("/admin/ingresar", methods=["GET", "POST"])
 def admin_login():
     password = os.environ.get("ADMIN_PASSWORD")
     if request.method == "POST":
-        if password and secrets.compare_digest(request.form.get("password", ""), password):
+        ip, now = client_ip(), time.time()
+        fails, since = _login_fails.get(ip, (0, now))
+        if now - since > LOGIN_LOCK:
+            fails, since = 0, now
+        if fails >= LOGIN_MAX_FAILS:
+            flash("Demasiados intentos. Esperá 15 minutos y probá de nuevo.", "error")
+            return render_template("admin/login.html", configured=bool(password)), 429
+        if password and secrets.compare_digest(request.form.get("password", "").encode(), password.encode()):
+            _login_fails.pop(ip, None)
             session.clear()
             session.permanent = True
             session["admin"] = True
             nxt = request.args.get("next", "")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("admin"))
+            safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
+            return redirect(nxt if safe else url_for("admin"))
+        _login_fails[ip] = (fails + 1, since)
         time.sleep(1.2)
         flash("Contraseña incorrecta", "error")
     return render_template("admin/login.html", configured=bool(password))
@@ -588,7 +644,12 @@ def admin_export(tipo):
     import io
 
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";")
+    raw = csv.writer(buf, delimiter=";")
+
+    class w:  # noqa: N801 - antepone ' a textos que Excel tomaría como fórmula
+        @staticmethod
+        def writerow(row):
+            raw.writerow(["'" + c if isinstance(c, str) and c and c[0] in "=+-@\t\r" else c for c in row])
     total = content.LOYALTY["total"]
     if tipo == "clientas":
         w.writerow(["Nombre", "Celular", "Sellos actuales", f"Tarjetas completas ({total} sellos)",

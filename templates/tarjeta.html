@@ -154,7 +154,7 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="{{ asset('vendor/qrcode.min.js') }}"></script>
 <script>
   document.querySelectorAll("[data-qr]").forEach((el) => {
     if (!window.QRCode) return;

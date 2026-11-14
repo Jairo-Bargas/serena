@@ -21,9 +21,6 @@
   <meta name="apple-mobile-web-app-title" content="Serena Nails">
   {% endblock %}
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Belleza&family=Josefin+Sans:wght@300;400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ asset('css/main.css') }}">
   {% block head %}{% endblock %}
 
@@ -133,10 +130,19 @@
   </div>
   {% endblock %}
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" defer></script>
-  <script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js" defer></script>
+  <script src="{{ asset('vendor/gsap.min.js') }}" defer></script>
+  <script src="{{ asset('vendor/ScrollTrigger.min.js') }}" defer></script>
+  <script src="{{ asset('vendor/lenis.min.js') }}" defer></script>
   <script src="{{ asset('js/main.js') }}" defer></script>
+  <script>
+    // Seguro: si las animaciones no arrancan en 4 s (conexión lenta, iPhone que suspendió la app),
+    // mostramos la página igual en vez de dejar la pantalla de carga tapando todo.
+    setTimeout(() => {
+      if (window.serenaReady) return;
+      document.documentElement.classList.remove("js");
+      document.querySelector("[data-preloader]")?.remove();
+    }, 4000);
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -42,6 +42,7 @@
     busy = false; current = null;
     setTimeout(() => { lastToken = null; }, 2500);
     try { scanner?.resume(); } catch (_) {}
+    if (!scanner && !document.hidden) start();
   };
 
   const showResult = (c) => {
@@ -150,26 +151,56 @@
     addStamp(token);
   };
 
-  const start = async () => {
-    if (!window.Html5Qrcode) { msg.textContent = "No se pudo cargar el escáner. Revisá la conexión."; return; }
-    scanner = new Html5Qrcode("reader", { verbose: false });
+  // Mensaje con botón para reintentar (en iPhone, tocar un botón ayuda a que la cámara arranque)
+  const offer = (text) => {
+    root.classList.remove("is-live");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn--light btn--small scan__retry";
+    b.textContent = "Activar cámara";
+    b.addEventListener("click", () => start());
+    msg.replaceChildren(text, document.createElement("br"), b);
+  };
+
+  // iOS corta la cámara cuando la app pasa a segundo plano: al volver hay que apagarla y prenderla de nuevo
+  const stop = async () => {
+    const s = scanner;
+    scanner = null;
+    root.classList.remove("is-live");
+    if (!s) return;
+    try { if (s.isScanning) await s.stop(); } catch (_) {}
+    try { s.clear(); } catch (_) {}
+  };
+
+  let starting = null;
+  const start = () => starting ||= (async () => {
+    if (!window.Html5Qrcode) { offer("No se pudo cargar el escáner. Revisá la conexión."); return; }
+    await stop();
+    msg.textContent = "Activando la cámara…";
+    const s = new Html5Qrcode("reader", { verbose: false });
+    scanner = s;
+    const slow = setTimeout(() => { if (scanner === s && !root.classList.contains("is-live")) offer("La cámara está tardando."); }, 8000);
     try {
-      await scanner.start(
+      await s.start(
         { facingMode: "environment" },
-        { fps: 12, qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.72); return { width: s, height: s }; }, aspectRatio: 1 },
+        { fps: 12, qrbox: (w, h) => { const q = Math.floor(Math.min(w, h) * 0.72); return { width: q, height: q }; }, aspectRatio: 1 },
         onScan, () => {},
       );
+      if (scanner !== s) return;
       msg.textContent = "";
       root.classList.add("is-live");
+      if (busy) { try { s.pause(true); } catch (_) {} }
     } catch (err) {
-      msg.innerHTML = "No pude abrir la cámara.<br>Dale permiso al navegador para usarla y recargá la página.";
+      if (scanner === s) offer("No pude abrir la cámara. Revisá que tenga permiso.");
+    } finally {
+      clearTimeout(slow);
     }
-  };
+  })().finally(() => { starting = null; });
+
   window.serenaScan = onScan; // permite probar sin cámara desde la consola
   start();
 
-  document.addEventListener("visibilitychange", () => {
-    if (!scanner) return;
-    try { document.hidden ? scanner.pause(true) : (!busy && scanner.resume()); } catch (_) {}
-  });
+  document.addEventListener("visibilitychange", () => { document.hidden ? stop() : start(); });
+  addEventListener("pagehide", stop);
+  addEventListener("pageshow", (e) => { if (e.persisted) start(); });
 })();
