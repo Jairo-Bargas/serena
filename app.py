@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import os
 import re
 import secrets
@@ -358,8 +360,15 @@ def media():
     return hero, space
 
 
+def admin_fingerprint():
+    """Huella de la contraseña actual: si se cambia ADMIN_PASSWORD en Render, todas las sesiones abiertas se cierran."""
+    password = os.environ.get("ADMIN_PASSWORD") or ""
+    return hmac.new(app.secret_key.encode(), password.encode(), hashlib.sha256).hexdigest()[:32]
+
+
 def is_admin():
-    return session.get("admin") is True
+    return (session.get("admin") is True and bool(os.environ.get("ADMIN_PASSWORD"))
+            and secrets.compare_digest(session.get("admin_v", ""), admin_fingerprint()))
 
 
 def admin_required(view):
@@ -576,6 +585,7 @@ def admin_login():
             session.clear()
             session.permanent = True
             session["admin"] = True
+            session["admin_v"] = admin_fingerprint()
             nxt = request.args.get("next", "")
             safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
             return redirect(nxt if safe else url_for("admin"))
