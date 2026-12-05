@@ -78,6 +78,21 @@
       : left === 1 ? `¡En su próxima visita tiene ${c.next_reward.pct}% OFF!`
       : left ? `Le faltan ${left} para el ${c.next_reward.pct}% OFF.` : "";
     // ojo: guardar las referencias antes de openSheet (después el fragmento queda vacío)
+    const date = $("date"), dateMsg = $("date-msg");
+    date.value = c.visit.date;
+    date.addEventListener("change", async () => {
+      if (!date.value) { date.value = c.visit.date; return; }
+      dateMsg.textContent = "Guardando fecha…";
+      try {
+        const { json } = await post(visitApi(c.visit.id), { date: date.value });
+        if (!json.ok) throw new Error(json.error);
+        c.visit.date = date.value;
+        dateMsg.textContent = "✓ Fecha guardada";
+      } catch (err) {
+        date.value = c.visit.date;
+        dateMsg.textContent = err.message || "No se pudo guardar la fecha.";
+      }
+    });
     const chips = $("chips");
     const label = f.querySelector(".res__label");
     chips.addEventListener("click", async (e) => {

@@ -45,6 +45,8 @@
     <div class="res__expired" data-f="expired" hidden></div>
     <div class="res__reward" data-f="reward" hidden></div>
     <p class="res__next" data-f="next"></p>
+    <label class="res__date">Fecha <input type="date" data-f="date" min="{{ min_date }}" max="{{ today }}"></label>
+    <p class="res__date-msg" data-f="date-msg"></p>
     <p class="res__label">¿Qué servicio se hizo? <small>(opcional)</small></p>
     <div class="res__chips" data-f="chips">
       {% for s in services %}<button type="button" class="chip-s" data-service="{{ s }}">{{ s }}</button>{% endfor %}

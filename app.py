@@ -203,12 +203,35 @@ def normalize_phone(raw):
     return digits
 
 
-def register_visit(client, service):
+UY_OFFSET = timedelta(hours=3)  # Uruguay = UTC-3 (sin horario de verano)
+MAX_BACKDATE_DAYS = 365
+
+
+def today_uy():
+    return (utcnow() - UY_OFFSET).date()
+
+
+def visit_moment(value):
+    """Fecha 'AAAA-MM-DD' elegida por Sheila -> momento a guardar. Hoy = ahora; otro día = mediodía de ese día.
+    Devuelve None si la fecha no vale (mal escrita, futura o de hace más de un año)."""
+    try:
+        day = datetime.strptime((value or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    today = today_uy()
+    if day > today or (today - day).days > MAX_BACKDATE_DAYS:
+        return None
+    if day == today:
+        return utcnow()
+    return datetime(day.year, day.month, day.day, 12, tzinfo=timezone.utc) + UY_OFFSET
+
+
+def register_visit(client, service, when=None):
     """Suma un sello. Devuelve la visita creada (con el descuento que corresponde)."""
     total = content.LOYALTY["total"]
     n = client.stamps + 1
     discount = content.LOYALTY["rewards"].get(n, 0)
-    visit = Visit(client=client, service=service, stamp_number=n, discount=discount)
+    visit = Visit(client=client, service=service, stamp_number=n, discount=discount, created_at=when or utcnow())
     if n >= total:
         client.stamps = 0
         client.cards_completed += 1
@@ -434,6 +457,12 @@ def format_uyu(value):
     return f"${value:,}".replace(",", ".") if value is not None else "Consultar"
 
 
+@app.template_filter("fecha_uy")
+def format_fecha_uy(dt):
+    """Fecha de una visita en hora de Uruguay (un sello de las 22 h no figura como del día siguiente)."""
+    return format_fecha(aware(dt) - UY_OFFSET)
+
+
 @app.template_filter("fecha")
 def format_fecha(dt):
     meses = "ene feb mar abr may jun jul ago sep oct nov dic".split()
@@ -468,6 +497,8 @@ def tarjeta(token):
         vapid_public=vapid_keys()[1],
         services=content.LOYALTY_SERVICE_CHOICES,
         card_url=url_for("tarjeta", token=token, _external=True),
+        today=today_uy().isoformat(),
+        min_date=(today_uy() - timedelta(days=MAX_BACKDATE_DAYS)).isoformat(),
     )
 
 
@@ -710,7 +741,11 @@ def admin_create_client():
 def admin_add_stamp(client_id):
     client = db.get_or_404(Client, client_id)
     service = request.form.get("service", "").strip() or "Servicio"
-    visit = register_visit(client, service[:120])
+    when = visit_moment(request.form.get("date") or today_uy().isoformat())
+    if not when:
+        flash("Esa fecha no vale: no puede ser futura ni de hace más de un año.", "error")
+        return redirect(url_for("tarjeta", token=client.token))
+    visit = register_visit(client, service[:120], when)
     if visit.discount:
         flash(f"Sello {visit.stamp_number} sumado. Este servicio lleva {visit.discount}% de descuento.", "reward")
     else:
@@ -782,7 +817,8 @@ def client_json(client, visit=None):
         "stamps": client.stamps, "total": content.LOYALTY["total"], "cards": client.cards_completed,
         "next_reward": {"stamp": nxt[0], "pct": nxt[1]} if nxt else None,
         "visit": {"id": visit.id, "stamp": visit.stamp_number, "discount": visit.discount,
-                  "service": visit.service} if visit else None,
+                  "service": visit.service, "date": (aware(visit.created_at) - UY_OFFSET).date().isoformat()}
+                 if visit else None,
         "card_url": url_for("tarjeta", token=client.token),
         "expired": client.is_expired,
         "expires": format_fecha(client.card_expires),
@@ -793,7 +829,8 @@ def client_json(client, visit=None):
 @admin_required
 def admin_scan():
     run_daily_notices()
-    return render_template("admin/scan.html", services=content.LOYALTY_SERVICE_CHOICES)
+    return render_template("admin/scan.html", services=content.LOYALTY_SERVICE_CHOICES,
+                           today=today_uy().isoformat(), min_date=(today_uy() - timedelta(days=MAX_BACKDATE_DAYS)).isoformat())
 
 
 @app.route("/admin/api/sello", methods=["POST"])
@@ -825,6 +862,11 @@ def api_update_visit(visit_id):
             undo_last_visit(client)
             return jsonify(ok=True, client=client_json(client))
         return jsonify(error="Solo se puede deshacer el último sello."), 400
+    if data.get("date"):
+        when = visit_moment(data["date"])
+        if not when:
+            return jsonify(error="Esa fecha no vale: no puede ser futura ni de hace más de un año."), 400
+        visit.created_at = when
     visit.service = (data.get("service") or visit.service)[:120]
     db.session.commit()
     return jsonify(ok=True)

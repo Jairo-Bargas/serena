@@ -68,10 +68,12 @@
       {% set coming = LOYALTY.rewards.get(client.stamps + 1) %}
       <form method="post" action="{{ url_for('admin_add_stamp', client_id=client.id) }}" class="admin-box__stamp">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <label for="service">Servicio de hoy</label>
+        <label for="service">Servicio</label>
         <select id="service" name="service">
           {% for s in services %}<option>{{ s }}</option>{% endfor %}
         </select>
+        <label for="visit-date">Fecha</label>
+        <input id="visit-date" name="date" type="date" value="{{ today }}" min="{{ min_date }}" max="{{ today }}" required>
         {% if coming %}<p class="admin-box__alert">Este es el sello {{ client.stamps + 1 }}: <strong>aplicale {{ coming }}% de descuento</strong>.</p>{% endif %}
         <button class="btn" type="submit"><svg aria-hidden="true"><use href="#i-plus"/></svg> Sumar sello {{ client.stamps + 1 }}</button>
       </form>
@@ -138,7 +140,7 @@
         {% for v in client.visits[:12] %}
         <li>
           <span class="history__stamp">{{ v.stamp_number }}</span>
-          <span class="history__what">{{ v.service }}<small>{{ v.created_at | fecha }}</small></span>
+          <span class="history__what">{{ v.service }}<small>{{ v.created_at | fecha_uy }}</small></span>
           {% if v.discount %}<span class="tag tag--solid">{{ v.discount }}% OFF</span>{% endif %}
         </li>
         {% endfor %}
